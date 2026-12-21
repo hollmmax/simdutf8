@@ -352,18 +352,20 @@ impl ByteClass {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
 pub enum ForwardDfa {
-    Ok,     // bytes scanned so far are valid UTF-8
-    One,    // need one continuation byte
-    Two1,   // avoid overlong
-    Two2,   // any two continuation bytes
-    Two3,   // avoid surrogates
-    Three1, // avoid overlong
-    Three2, // any three continuation bytes
-    Three3, // avoid overlarge
-    Fail,
+    Ok = 6,      // bytes scanned so far are valid UTF-8
+    One = 16,    // need one continuation byte
+    Two1 = 19,   // avoid overlong
+    Two2 = 1,    // any two continuation bytes
+    Two3 = 25,   // avoid surrogates
+    Three1 = 24, // avoid overlong
+    Three2 = 18, // any three continuation bytes
+    Three3 = 30, // avoid overlarge
+    Fail = 0,    // invalid string
+    Sync = 11,   // waiting for a synchronization byte
 }
-pub static FORWARD_DFA_VARIANTS: [ForwardDfa; 9] = [
+pub static FORWARD_DFA_VARIANTS: [ForwardDfa; 10] = [
     ForwardDfa::Ok,
     ForwardDfa::One,
     ForwardDfa::Two1,
@@ -373,61 +375,54 @@ pub static FORWARD_DFA_VARIANTS: [ForwardDfa; 9] = [
     ForwardDfa::Three2,
     ForwardDfa::Three3,
     ForwardDfa::Fail,
+    ForwardDfa::Sync,
 ];
 
-const fn dfa_offset(state: ForwardDfa) -> i32 {
-    match state {
-        ForwardDfa::Ok => 0,
-        ForwardDfa::One => 24,
-        ForwardDfa::Two1 => 5,
-        ForwardDfa::Two2 => 27,
-        ForwardDfa::Two3 => 10,
-        ForwardDfa::Three1 => 13,
-        ForwardDfa::Three2 => 19,
-        ForwardDfa::Three3 => 16,
-        ForwardDfa::Fail => 31,
-    }
-}
+// const fn dfa_offset(state: ForwardDfa) -> i32 {
+//     match state {
+//         ForwardDfa::Ok => 0,
+//         ForwardDfa::One => 24,
+//         ForwardDfa::Two1 => 5,
+//         ForwardDfa::Two2 => 27,
+//         ForwardDfa::Two3 => 10,
+//         ForwardDfa::Three1 => 13,
+//         ForwardDfa::Three2 => 19,
+//         ForwardDfa::Three3 => 16,
+//         ForwardDfa::Fail => 31,
+//     }
+// }
 
 pub const fn dfa_ror_offset(state: ForwardDfa) -> u32 {
-    match state {
-        ForwardDfa::Ok => 8,
-        ForwardDfa::One => 2,
-        ForwardDfa::Two1 => 22,
-        ForwardDfa::Two2 => 4,
-        ForwardDfa::Two3 => 30,
-        ForwardDfa::Three1 => 14,
-        ForwardDfa::Three2 => 26,
-        ForwardDfa::Three3 => 18,
-        ForwardDfa::Fail => 0,
-        // ForwardDfa::Ok => 8,
-        // ForwardDfa::One => 2,
-        // ForwardDfa::Two1 => 22,
-        // ForwardDfa::Two2 => 4,
-        // ForwardDfa::Two3 => 30,
-        // ForwardDfa::Three1 => 14,
-        // ForwardDfa::Three2 => 26,
-        // ForwardDfa::Three3 => 18,
-        // ForwardDfa::Fail => 0,
-    }
+    state as u32
+    // match state {
+    //     ForwardDfa::Ok => 8,
+    //     ForwardDfa::One => 2,
+    //     ForwardDfa::Two1 => 22,
+    //     ForwardDfa::Two2 => 4,
+    //     ForwardDfa::Two3 => 30,
+    //     ForwardDfa::Three1 => 14,
+    //     ForwardDfa::Three2 => 26,
+    //     ForwardDfa::Three3 => 18,
+    //     ForwardDfa::Fail => 0,
+    // }
 }
 
-const fn transitions(byte: ByteClass) -> i32 {
-    let mut transitions = 0;
-    let mut i = 0;
-    while i < FORWARD_DFA_VARIANTS.len() {
-        let state = FORWARD_DFA_VARIANTS[i];
-        transitions |= dfa_offset(state.transition(byte)) << dfa_offset(state);
-        i += 1;
-    }
-    let mut i = 0;
-    while i < FORWARD_DFA_VARIANTS.len() {
-        let state = FORWARD_DFA_VARIANTS[i];
-        assert!(((transitions >> dfa_offset(state)) & 0x1f) == dfa_offset(state.transition(byte)));
-        i += 1;
-    }
-    transitions
-}
+// const fn transitions(byte: ByteClass) -> i32 {
+//     let mut transitions = 0;
+//     let mut i = 0;
+//     while i < FORWARD_DFA_VARIANTS.len() {
+//         let state = FORWARD_DFA_VARIANTS[i];
+//         transitions |= dfa_offset(state.transition(byte)) << dfa_offset(state);
+//         i += 1;
+//     }
+//     let mut i = 0;
+//     while i < FORWARD_DFA_VARIANTS.len() {
+//         let state = FORWARD_DFA_VARIANTS[i];
+//         assert!(((transitions >> dfa_offset(state)) & 0x1f) == dfa_offset(state.transition(byte)));
+//         i += 1;
+//     }
+//     transitions
+// }
 
 pub const fn ror_transitions(byte: ByteClass) -> u32 {
     let mut transitions = 0;
@@ -500,6 +495,18 @@ impl ForwardDfa {
                 _ => ForwardDfa::Fail,
             },
             ForwardDfa::Fail => ForwardDfa::Fail,
+            ForwardDfa::Sync => match character {
+                ByteClass::Ascii => ForwardDfa::Ok,
+                ByteClass::Two => ForwardDfa::One,
+                ByteClass::Three1 => ForwardDfa::Two1,
+                ByteClass::Three2 => ForwardDfa::Two2,
+                ByteClass::Three3 => ForwardDfa::Two3,
+                ByteClass::Four1 => ForwardDfa::Three1,
+                ByteClass::Four2 => ForwardDfa::Three2,
+                ByteClass::Four3 => ForwardDfa::Three3,
+                ByteClass::Illegal => ForwardDfa::Fail,
+                _ => ForwardDfa::Sync,
+            },
         }
     }
 }
@@ -514,6 +521,7 @@ pub static CLASS_LUT: [u8; 256] = const {
     }
     lut
 };
+// pub static CLASS_LUT: [u8; 256] = const { array::from_fn(|c| ByteClass::from(c as u8) as u8) };
 
 /// LUT for
 pub static ROR_CLASS_LUT: [u32; 16] = const {
@@ -526,13 +534,13 @@ pub static ROR_CLASS_LUT: [u32; 16] = const {
     lut
 };
 
-/// LUT for SRA-based UTF8 validator
-pub static SRA_LUT: [i32; 256] = const {
-    let mut lut = [0; 256];
-    let mut i = 0;
-    while i < lut.len() {
-        lut[i] = transitions(ByteClass::from(i as u8));
-        i += 1;
-    }
-    lut
-};
+// /// LUT for SRA-based UTF8 validator
+// pub static SRA_LUT: [i32; 256] = const {
+//     let mut lut = [0; 256];
+//     let mut i = 0;
+//     while i < lut.len() {
+//         lut[i] = transitions(ByteClass::from(i as u8));
+//         i += 1;
+//     }
+//     lut
+// };

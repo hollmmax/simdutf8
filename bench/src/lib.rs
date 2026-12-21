@@ -1,6 +1,9 @@
 use criterion::{BenchmarkGroup, BenchmarkId, Criterion, Throughput, measurement::Measurement};
 use simdutf8::avx512_dfa::check_utf8_avx as avx512_dfa_utf8;
 use simdutf8::avx512_dfa::parallel_automata;
+use simdutf8::avx512_dfa::validate_256_aligned;
+use simdutf8::avx512_dfa::validate_256_aligned_doubled;
+use simdutf8::avx512_dfa::validate_512_aligned;
 use simdutf8::basic::from_utf8 as basic_from_utf8;
 use simdutf8::compat::from_utf8 as compat_from_utf8;
 use simdutf8::shift_dfa::check_utf8_shift as shift_dfa_utf8;
@@ -233,6 +236,9 @@ fn bench_input<M: Measurement>(
                 &input,
                 |b, &slice| {
                     b.iter(|| assert_eq!(avx512_dfa_utf8(slice), expected_ok));
+                    // b.iter(|| assert_eq!(validate_512_aligned(slice), expected_ok));
+                    // b.iter(|| assert_eq!(validate_256_aligned(slice), expected_ok));
+                    // b.iter(|| assert_eq!(validate_256_aligned_doubled(slice), expected_ok));
                 },
             );
         }

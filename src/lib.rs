@@ -141,3 +141,4 @@ pub mod basic;
 pub mod compat;
 mod implementation;
 pub mod shift_dfa;
+mod test;
